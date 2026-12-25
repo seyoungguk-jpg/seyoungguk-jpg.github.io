@@ -35,19 +35,32 @@ form.addEventListener('submit', function(e){
   if (!document.getElementById('agree').checked){ msg.textContent='개인정보 수집·이용에 동의해 주세요.'; return; }
   var fd = new FormData(form);
   if (LP.beforeSend) LP.beforeSend(fd);
+  var rid = Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+  fd.set('rid', rid);
   var data = new URLSearchParams(fd);
   btn.disabled = true; btn.textContent = '접수 중...'; msg.textContent='';
-  fetch(ENDPOINT, {method:'POST', mode:'no-cors', body:data})
-    .then(function(){
-      if (window.fbq) fbq('track','Lead', {content_name:LP.tag});
-      document.getElementById('doneSms').href = smsHref('[' + LP.smsTag + ' 신청 완료] ' + document.getElementById('name').value + ' 입니다. 안내 부탁드립니다.');
-      document.getElementById('doneModal').classList.add('on');
-      form.reset(); btn.textContent = '신청 완료';
-    })
-    .catch(function(){
-      msg.textContent='전송에 실패했습니다. 010-8750-1056으로 전화나 문자 주세요.';
-      btn.disabled = false; btn.textContent = LP.btnText;
-    });
+  function done(){
+    if (window.fbq) fbq('track','Lead', {content_name:LP.tag});
+    document.getElementById('doneSms').href = smsHref('[' + LP.smsTag + ' 신청 완료] ' + document.getElementById('name').value + ' 입니다. 안내 부탁드립니다.');
+    document.getElementById('doneModal').classList.add('on');
+    form.reset(); btn.textContent = '신청 완료';
+  }
+  function fail(){
+    msg.textContent='전송에 실패했습니다. 잠시 후 다시 시도하시거나 010-8750-1056으로 전화·문자 주세요.';
+    btn.disabled = false; btn.textContent = LP.btnText;
+  }
+  function fallback(){
+    // 같은 rid로 한 번 더 보냄(서버에서 중복 방지)
+    var sent = false;
+    try { if (navigator.sendBeacon) sent = navigator.sendBeacon(ENDPOINT, new Blob([data.toString()], {type:'application/x-www-form-urlencoded'})); } catch(e){}
+    fetch(ENDPOINT, {method:'POST', mode:'no-cors', credentials:'omit', body:data}).then(done).catch(function(){ sent ? done() : fail(); });
+  }
+  var ctrl = window.AbortController ? new AbortController() : null;
+  var to = setTimeout(function(){ if (ctrl) ctrl.abort(); }, 12000);
+  fetch(ENDPOINT + '?' + data.toString(), {method:'GET', credentials:'omit', cache:'no-store', signal: ctrl ? ctrl.signal : undefined})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ clearTimeout(to); if (j && j.ok) done(); else fallback(); })
+    .catch(function(){ clearTimeout(to); fallback(); });
 });
 
 // 공통: 화면에 보일 때만 재생되는 "영상형" 스테이지 헬퍼
